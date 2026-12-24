@@ -373,10 +373,21 @@ async def u_res(m: Message):
     txt = '📊 NATIJALARINGIZ:\n\n' + '\n'.join([f'📌 {r[0]} ({r[1]}-sinf) - {r[2]}: {r[3]}/{r[4]} ({r[5]}%)' for r in rs])
     await m.answer(txt, protect_content=True)
 
+from aiohttp import web
+import os
+async def handle(request): return web.Response(text="Bot ishlayapti!")
+app = web.Application()
+app.router.add_get("/", handle)
+
 async def main():
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("PORT", 10000))).start()
     dp.include_router(admin_router)
     print('YANGILANGAN BOT ISHGA TUSHDI!')
     await dp.start_polling(bot)
 
 if __name__ == '__main__':
     asyncio.run(main())
+
+
