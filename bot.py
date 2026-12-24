@@ -6,7 +6,7 @@ from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
-BOT_TOKEN = '9228648490:AAEk2eF-Jae3yd0SXAlQzmliK0FyVYHhFB4'
+BOT_TOKEN = '9228648490:AAEfa2yewDitoZXoAiH2yDKjQcpFSnFonKc'
 ADMIN_ID = 5936276531
 
 logging.basicConfig(level=logging.INFO)
