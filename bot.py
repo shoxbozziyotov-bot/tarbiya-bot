@@ -254,7 +254,7 @@ async def bulk1(m: Message, state: FSMContext):
     os.remove(fn)
     await state.set_state(BulkUploadState.waiting_file)
 
-@dp.message(BulkUploadState.waiting_file, F.document)
+@dp.message(F.from_user.id == ADMIN_ID, F.document)
 async def bulk2(m: Message, state: FSMContext):
     if not m.document.file_name.endswith('.xlsx'): return await m.answer('Faqat .xlsx fayl yuboring!')
     f = await bot.get_file(m.document.file_id)
