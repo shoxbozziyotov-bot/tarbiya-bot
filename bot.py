@@ -19,7 +19,7 @@ logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
 admin_router = Router()
-
+admin_router.message.filter(F.from_user.id == ADMIN_ID)
 conn = sqlite3.connect('tarbiya_bot.db')
 cursor = conn.cursor()
 cursor.execute('CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, full_name TEXT, grade TEXT, status TEXT DEFAULT "pending")')
