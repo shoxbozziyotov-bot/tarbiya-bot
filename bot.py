@@ -12,7 +12,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.pdfgen import canvas
 from reportlab.lib import colors
 
-BOT_TOKEN = '9228648490:AAHPd7Iu65RrAsSCQNuluCR_vNmYFwhk56Y'
+BOT_TOKEN = '9228648490:AAGRqtkvv_fQIfzxuLrODc6ZPGUSCUELUIY'
 ADMIN_ID = 5936276531
 
 logging.basicConfig(level=logging.INFO)
