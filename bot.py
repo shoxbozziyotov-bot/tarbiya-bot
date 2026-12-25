@@ -12,7 +12,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.pdfgen import canvas
 from reportlab.lib import colors
 
-BOT_TOKEN = '9228648490:AAHN9lQVEpQ9xbd4QQNHyEV5gvNCQl3qxAY'
+BOT_TOKEN = 'YANGI_TOKEN_SHU_YERGA'
 ADMIN_ID = 5936276531
 
 logging.basicConfig(level=logging.INFO)
@@ -120,7 +120,7 @@ async def reg_grade(m: Message, state: FSMContext):
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Tasdiqlash', callback_data=f'app_{m.from_user.id}'), InlineKeyboardButton(text='Rad etish', callback_data=f'rej_{m.from_user.id}')]])
     await bot.send_message(ADMIN_ID, f'Yangi oquvchi: {d["full_name"]} ({m.text})', reply_markup=kb)
 
-@admin_router.callback_query(F.data.startswith('app_'))
+@dp.callback_query(F.data.startswith('app_'))
 async def app_u(c: CallbackQuery):
     uid = int(c.data.split('_')[1])
     cursor.execute('UPDATE users SET status="approved" WHERE user_id=?', (uid,))
@@ -129,55 +129,55 @@ async def app_u(c: CallbackQuery):
     try: await bot.send_message(uid, 'Arizangiz tasdiqlandi!', reply_markup=student_kb())
     except: pass
 
-@admin_router.callback_query(F.data.startswith('rej_'))
+@dp.callback_query(F.data.startswith('rej_'))
 async def rej_u(c: CallbackQuery):
     uid = int(c.data.split('_')[1])
     cursor.execute('UPDATE users SET status="rejected" WHERE user_id=?', (uid,))
     conn.commit()
     await c.message.edit_text(c.message.text + '\n\nRAD ETILDI')
 
-@admin_router.message(F.text == '🔙 Bekor qilish')
+@dp.message(F.text == '🔙 Bekor qilish')
 async def cancel_act(m: Message, state: FSMContext):
     await state.clear()
     await m.answer('Bekor qilindi.', reply_markup=admin_kb())
 
-@admin_router.message(F.text == '➕ Yangi mavzu')
+@dp.message(F.text == '➕ Yangi mavzu')
 async def add_t1(m: Message, state: FSMContext):
     await m.answer('Fanni tanlang:', reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='Tarbiya'), KeyboardButton(text='Huquq')],[KeyboardButton(text='🔙 Bekor qilish')]], resize_keyboard=True))
     await state.set_state(TopicState.subject)
 
-@admin_router.message(TopicState.subject)
+@dp.message(TopicState.subject)
 async def add_t2(m: Message, state: FSMContext):
     if m.text not in ['Tarbiya','Huquq']: return
     await state.update_data(subject=m.text)
     await m.answer('Sinfni tanlang:', reply_markup=grades_kb())
     await state.set_state(TopicState.grade)
 
-@admin_router.message(TopicState.grade)
+@dp.message(TopicState.grade)
 async def add_t3(m: Message, state: FSMContext):
     await state.update_data(grade=m.text)
     await m.answer('Mavzu nomini yozing:')
     await state.set_state(TopicState.title)
 
-@admin_router.message(TopicState.title)
+@dp.message(TopicState.title)
 async def add_t4(m: Message, state: FSMContext):
     await state.update_data(title=m.text)
     await m.answer('Nazariy matnni yozing (bolmasa - yuboring):')
     await state.set_state(TopicState.theory)
 
-@admin_router.message(TopicState.theory)
+@dp.message(TopicState.theory)
 async def add_t5(m: Message, state: FSMContext):
     await state.update_data(theory='' if m.text=='-' else m.text)
     await m.answer('PDF fayl yuboring (bolmasa - yuboring):')
     await state.set_state(TopicState.pdf)
 
-@admin_router.message(TopicState.pdf)
+@dp.message(TopicState.pdf)
 async def add_t6(m: Message, state: FSMContext):
     await state.update_data(pdf_id=m.document.file_id if m.document else '')
     await m.answer('Har bir savolga necha soniya? (Masalan: 30):')
     await state.set_state(TopicState.time_limit)
 
-@admin_router.message(TopicState.time_limit)
+@dp.message(TopicState.time_limit)
 async def add_t7(m: Message, state: FSMContext):
     if not m.text.isdigit(): return
     d = await state.get_data()
@@ -186,19 +186,19 @@ async def add_t7(m: Message, state: FSMContext):
     await state.clear()
     await m.answer(f'Mavzu saqlandi: {d["title"]}', reply_markup=admin_kb())
 
-@admin_router.message(F.text == "📢 E'lon yuborish")
+@dp.message(F.text == "📢 E'lon yuborish")
 async def bc1(m: Message, state: FSMContext):
     kb = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Barcha o'quvchilarga")],[KeyboardButton(text='5-sinf'),KeyboardButton(text='6-sinf'),KeyboardButton(text='7-sinf')],[KeyboardButton(text='8-sinf'),KeyboardButton(text='9-sinf'),KeyboardButton(text='10-sinf')],[KeyboardButton(text='11-sinf'),KeyboardButton(text='🔙 Bekor qilish')]], resize_keyboard=True)
     await m.answer('Kimga elon yuborasiz?', reply_markup=kb)
     await state.set_state(BroadcastState.target)
 
-@admin_router.message(BroadcastState.target)
+@dp.message(BroadcastState.target)
 async def bc2(m: Message, state: FSMContext):
     await state.update_data(target=m.text)
     await m.answer('Elon matnini yozing:')
     await state.set_state(BroadcastState.text)
 
-@admin_router.message(BroadcastState.text)
+@dp.message(BroadcastState.text)
 async def bc3(m: Message, state: FSMContext):
     t = (await state.get_data())['target']
     if t == "Barcha o'quvchilarga": cursor.execute('SELECT user_id FROM users WHERE status="approved"')
@@ -212,14 +212,14 @@ async def bc3(m: Message, state: FSMContext):
     await state.clear()
     await m.answer(f'Elon {s} ta oquvchiga yuborildi!', reply_markup=admin_kb())
 
-@admin_router.message(F.text == '📊 Reyting')
+@dp.message(F.text == '📊 Reyting')
 async def rt1(m: Message):
     cursor.execute('SELECT u.full_name,u.grade,t.title,r.score,r.total,r.percent FROM results r JOIN users u ON r.user_id=u.user_id JOIN topics t ON r.topic_id=t.id ORDER BY r.id DESC LIMIT 20')
     rows = cursor.fetchall()
     if not rows: return await m.answer('Natijalar yoq.')
     await m.answer('Songgi natijalar:\n\n' + '\n'.join([f'{i}. {r[0]} ({r[1]}) - {r[2][:20]}: {r[3]}/{r[4]} ({r[5]:.0f}%)' for i,r in enumerate(rows,1)]))
 
-@admin_router.message(F.text == '📥 Excel yuklash')
+@dp.message(F.text == '📥 Excel yuklash')
 async def ex1(m: Message):
     cursor.execute('SELECT u.full_name,u.grade,t.subject,t.title,r.score,r.total,r.percent,r.created_at FROM results r JOIN users u ON r.user_id=u.user_id JOIN topics t ON r.topic_id=t.id ORDER BY r.id DESC')
     wb = openpyxl.Workbook()
@@ -231,14 +231,14 @@ async def ex1(m: Message):
     await m.answer_document(FSInputFile(fn), caption='Reyting (Excel)')
     os.remove(fn)
 
-@admin_router.message(F.text == "🗑 Mavzuni o'chirish")
+@dp.message(F.text == "🗑 Mavzuni o'chirish")
 async def dl1(m: Message):
     cursor.execute('SELECT id,subject,grade,title FROM topics ORDER BY id DESC LIMIT 30')
     ts = cursor.fetchall()
     if not ts: return await m.answer('Mavzular yoq.')
     await m.answer('Tanlang:', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'{t[1]} | {t[2]} | {t[3][:22]}', callback_data=f'del_{t[0]}')] for t in ts]))
 
-@admin_router.callback_query(F.data.startswith('del_'))
+@dp.callback_query(F.data.startswith('del_'))
 async def dl2(c: CallbackQuery):
     tid = int(c.data.split('_')[1])
     cursor.execute('DELETE FROM questions WHERE topic_id=?', (tid,))
