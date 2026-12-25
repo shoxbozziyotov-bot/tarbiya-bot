@@ -1,393 +1,448 @@
-import asyncio, logging, sqlite3, openpyxl
+import asyncio, logging, os, sqlite3
 from datetime import datetime
-from aiogram import Bot, Dispatcher, Router, F
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, FSInputFile
+from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
+from aiohttp import web
+import openpyxl
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.pdfgen import canvas
+from reportlab.lib import colors
 
-BOT_TOKEN = '9228648490:AAGD_57lAdzhRrBewAKjMEokMeZg44H9s1Y'
+BOT_TOKEN = 'YANGI_TOKEN_SHU_YERGA'
 ADMIN_ID = 5936276531
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
-dp = Dispatcher()
+dp = Dispatcher(storage=MemoryStorage())
 admin_router = Router()
 
-conn = sqlite3.connect('school_bot.db', check_same_thread=False)
-cur = conn.cursor()
-cur.execute('CREATE TABLE IF NOT EXISTS users (tg_id INTEGER PRIMARY KEY, full_name TEXT, grade INTEGER, school TEXT, status TEXT, reg_date TEXT)')
-cur.execute('CREATE TABLE IF NOT EXISTS topics (id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT, grade INTEGER, title TEXT, theory_text TEXT, pdf_file_id TEXT, time_per_question INTEGER)')
-cur.execute('CREATE TABLE IF NOT EXISTS questions (id INTEGER PRIMARY KEY AUTOINCREMENT, topic_id INTEGER, q_type TEXT, question_text TEXT, opt_a TEXT, opt_b TEXT, opt_c TEXT, opt_d TEXT, correct_opt TEXT)')
-cur.execute('CREATE TABLE IF NOT EXISTS results (id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER, topic_id INTEGER, score INTEGER, total_questions INTEGER, percentage REAL, date_taken TEXT)')
+conn = sqlite3.connect('tarbiya_bot.db')
+cursor = conn.cursor()
+cursor.execute('CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, full_name TEXT, grade TEXT, status TEXT DEFAULT "pending")')
+cursor.execute('CREATE TABLE IF NOT EXISTS topics (id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT, grade TEXT, title TEXT, theory TEXT, pdf_id TEXT, time_limit INTEGER DEFAULT 30)')
+cursor.execute('CREATE TABLE IF NOT EXISTS questions (id INTEGER PRIMARY KEY AUTOINCREMENT, topic_id INTEGER, q_type TEXT, question TEXT, opt_a TEXT, opt_b TEXT, opt_c TEXT, opt_d TEXT, correct TEXT)')
+cursor.execute('CREATE TABLE IF NOT EXISTS results (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, topic_id INTEGER, score INTEGER, total INTEGER, percent REAL, created_at TEXT)')
 conn.commit()
 
-class ASt(StatesGroup):
-    sub, gr, title, theory, pdf, time, q_top, q_type, q_txt, q_opt, q_ans, bc_t, bc_m = [State() for _ in range(13)]
+class RegState(StatesGroup):
+    full_name = State()
+    grade = State()
 
-class USt(StatesGroup):
-    name, gr, sch, test = [State() for _ in range(4)]
+class TopicState(StatesGroup):
+    subject = State()
+    grade = State()
+    title = State()
+    theory = State()
+    pdf = State()
+    time_limit = State()
+
+class QuestionState(StatesGroup):
+    topic_id = State()
+    question = State()
+    opt_a = State()
+    opt_b = State()
+    opt_c = State()
+    opt_d = State()
+    correct = State()
+
+class BulkUploadState(StatesGroup):
+    waiting_file = State()
+
+class BroadcastState(StatesGroup):
+    target = State()
+    text = State()
 
 def admin_kb():
-    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='➕ Yangi mavzu'), KeyboardButton(text='❓ Test qo\'shish')],[KeyboardButton(text='📊 Reyting'), KeyboardButton(text='📥 Excel yuklash')],[KeyboardButton(text='📢 Xabar yuborish'), KeyboardButton(text='🗑 Mavzuni o\'chirish')]], resize_keyboard=True)
+    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='➕ Yangi mavzu'), KeyboardButton(text="❓ Test qo'shish")],[KeyboardButton(text='📦 Ommaviy yuklash'), KeyboardButton(text="📢 E'lon yuborish")],[KeyboardButton(text='📊 Reyting'), KeyboardButton(text='📥 Excel yuklash')],[KeyboardButton(text="🗑 Mavzuni o'chirish")]], resize_keyboard=True)
 
-def user_kb():
-    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='📚 Tarbiya'), KeyboardButton(text='⚖️ Huquq')],[KeyboardButton(text='📊 Natijalarim')]], resize_keyboard=True)
+def student_kb():
+    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='📚 Tarbiya'), KeyboardButton(text='⚖️ Huquq')],[KeyboardButton(text='🏆 Mening natijalarim')]], resize_keyboard=True)
+
+def grades_kb():
+    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='5-sinf'), KeyboardButton(text='6-sinf'), KeyboardButton(text='7-sinf')],[KeyboardButton(text='8-sinf'), KeyboardButton(text='9-sinf'), KeyboardButton(text='10-sinf')],[KeyboardButton(text='11-sinf'), KeyboardButton(text='🔙 Bekor qilish')]], resize_keyboard=True)
+
+def generate_certificate(full_name, grade, subject, topic_title, score, total, percent):
+    fn = f'cert_{datetime.now().strftime("%H%M%S%f")}.pdf'
+    c = canvas.Canvas(fn, pagesize=landscape(A4))
+    w, h = landscape(A4)
+    c.setStrokeColor(colors.HexColor('#1B5E20'))
+    c.setLineWidth(6)
+    c.rect(25, 25, w-50, h-50)
+    c.setFillColor(colors.HexColor('#1B5E20'))
+    c.setFont('Helvetica-Bold', 36)
+    c.drawCentredString(w/2, h-105, 'SERTIFIKAT')
+    c.setFillColor(colors.black)
+    c.setFont('Helvetica-Bold', 26)
+    c.drawCentredString(w/2, h-210, f'{full_name.upper()} ({grade})')
+    c.setFont('Helvetica', 15)
+    ct = topic_title.encode('ascii', 'ignore').decode('ascii') or 'Mavzu'
+    c.drawCentredString(w/2, h-265, f'Fan: {subject} | Mavzu: {ct[:55]}')
+    c.setFillColor(colors.HexColor('#1B5E20'))
+    c.setFont('Helvetica-Bold', 20)
+    c.drawCentredString(w/2, h-315, f'Natija: {score}/{total} ({percent:.0f}%) - ALO!')
+    c.save()
+    return fn
+
+@dp.message(CommandStart())
+async def cmd_start(m: Message, state: FSMContext):
+    await state.clear()
+    if m.from_user.id == ADMIN_ID:
+        await m.answer('Assalomu alaykum, Ustoz! Yangilangan Aqlli Panel tayyor:', reply_markup=admin_kb())
+        return
+    cursor.execute('SELECT status, full_name FROM users WHERE user_id=?', (m.from_user.id,))
+    u = cursor.fetchone()
+    if u:
+        if u[0]=='approved': await m.answer(f'Xush kelibsiz, {u[1]}!', reply_markup=student_kb())
+        elif u[0]=='pending': await m.answer('Arizangiz ustoz tasdigida.')
+        else: await m.answer('Arizangiz rad etilgan.')
+    else:
+        await m.answer('Ism va Familiyangizni yozing:')
+        await state.set_state(RegState.full_name)
+
+@dp.message(RegState.full_name)
+async def reg_name(m: Message, state: FSMContext):
+    await state.update_data(full_name=m.text.strip())
+    await m.answer('Sinfingizni tanlang:', reply_markup=grades_kb())
+    await state.set_state(RegState.grade)
+
+@dp.message(RegState.grade)
+async def reg_grade(m: Message, state: FSMContext):
+    if m.text not in ['5-sinf','6-sinf','7-sinf','8-sinf','9-sinf','10-sinf','11-sinf']:
+        await m.answer('Tugmalardan birini tanlang:')
+        return
+    d = await state.get_data()
+    cursor.execute('INSERT OR REPLACE INTO users VALUES (?,?,?,"pending")', (m.from_user.id, d['full_name'], m.text))
+    conn.commit()
+    await state.clear()
+    await m.answer('Sorovingiz ustozga yuborildi.')
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Tasdiqlash', callback_data=f'app_{m.from_user.id}'), InlineKeyboardButton(text='Rad etish', callback_data=f'rej_{m.from_user.id}')]])
+    await bot.send_message(ADMIN_ID, f'Yangi oquvchi: {d["full_name"]} ({m.text})', reply_markup=kb)
+
 @admin_router.callback_query(F.data.startswith('app_'))
 async def app_u(c: CallbackQuery):
-    if c.from_user.id != ADMIN_ID: return
     uid = int(c.data.split('_')[1])
-    cur.execute('UPDATE users SET status="approved" WHERE tg_id=?', (uid,))
+    cursor.execute('UPDATE users SET status="approved" WHERE user_id=?', (uid,))
     conn.commit()
-    await c.message.edit_text(c.message.text + '\n\n✅ TASDIQLANDI!')
-    try: await bot.send_message(uid, '🎉 Arizangiz tasdiqlandi! /start bosing.', protect_content=True)
+    await c.message.edit_text(c.message.text + '\n\nTASDIQLANDI')
+    try: await bot.send_message(uid, 'Arizangiz tasdiqlandi!', reply_markup=student_kb())
     except: pass
 
 @admin_router.callback_query(F.data.startswith('rej_'))
 async def rej_u(c: CallbackQuery):
-    if c.from_user.id != ADMIN_ID: return
     uid = int(c.data.split('_')[1])
-    cur.execute('UPDATE users SET status="blocked" WHERE tg_id=?', (uid,))
+    cursor.execute('UPDATE users SET status="rejected" WHERE user_id=?', (uid,))
     conn.commit()
-    await c.message.edit_text(c.message.text + '\n\n❌ RAD ETILDI!')
+    await c.message.edit_text(c.message.text + '\n\nRAD ETILDI')
+
+@admin_router.message(F.text == '🔙 Bekor qilish')
+async def cancel_act(m: Message, state: FSMContext):
+    await state.clear()
+    await m.answer('Bekor qilindi.', reply_markup=admin_kb())
 
 @admin_router.message(F.text == '➕ Yangi mavzu')
 async def add_t1(m: Message, state: FSMContext):
-    if m.from_user.id != ADMIN_ID: return
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Tarbiya', callback_data='as_Tarbiya'), InlineKeyboardButton(text='Huquq', callback_data='as_Huquq')]])
-    await m.answer('Fanni tanlang:', reply_markup=kb)
-    await state.set_state(ASt.sub)
+    await m.answer('Fanni tanlang:', reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='Tarbiya'), KeyboardButton(text='Huquq')],[KeyboardButton(text='🔙 Bekor qilish')]], resize_keyboard=True))
+    await state.set_state(TopicState.subject)
 
-@admin_router.callback_query(ASt.sub, F.data.startswith('as_'))
-async def add_t2(c: CallbackQuery, state: FSMContext):
-    await state.update_data(sub=c.data.split('_')[1])
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'{g}-sinf', callback_data=f'ag_{g}') for g in range(5,9)], [InlineKeyboardButton(text=f'{g}-sinf', callback_data=f'ag_{g}') for g in range(9,12)]])
-    await c.message.edit_text('Sinfni tanlang:', reply_markup=kb)
-    await state.set_state(ASt.gr)
+@admin_router.message(TopicState.subject)
+async def add_t2(m: Message, state: FSMContext):
+    if m.text not in ['Tarbiya','Huquq']: return
+    await state.update_data(subject=m.text)
+    await m.answer('Sinfni tanlang:', reply_markup=grades_kb())
+    await state.set_state(TopicState.grade)
 
-@admin_router.callback_query(ASt.gr, F.data.startswith('ag_'))
-async def add_t3(c: CallbackQuery, state: FSMContext):
-    await state.update_data(gr=int(c.data.split('_')[1]))
-    await c.message.edit_text('Mavzu nomini yozing:')
-    await state.set_state(ASt.title)
+@admin_router.message(TopicState.grade)
+async def add_t3(m: Message, state: FSMContext):
+    await state.update_data(grade=m.text)
+    await m.answer('Mavzu nomini yozing:')
+    await state.set_state(TopicState.title)
 
-@admin_router.message(ASt.title)
+@admin_router.message(TopicState.title)
 async def add_t4(m: Message, state: FSMContext):
     await state.update_data(title=m.text)
-    await m.answer('Nazariy matnni yuboring (bo\'lmasa - yozing):')
-    await state.set_state(ASt.theory)
+    await m.answer('Nazariy matnni yozing (bolmasa - yuboring):')
+    await state.set_state(TopicState.theory)
 
-@admin_router.message(ASt.theory)
+@admin_router.message(TopicState.theory)
 async def add_t5(m: Message, state: FSMContext):
     await state.update_data(theory='' if m.text=='-' else m.text)
-    await m.answer('PDF fayl yuboring (bo\'lmasa - yozing):')
-    await state.set_state(ASt.pdf)
+    await m.answer('PDF fayl yuboring (bolmasa - yuboring):')
+    await state.set_state(TopicState.pdf)
 
-@admin_router.message(ASt.pdf)
+@admin_router.message(TopicState.pdf)
 async def add_t6(m: Message, state: FSMContext):
-    pid = m.document.file_id if m.document else ''
-    await state.update_data(pdf=pid)
-    await m.answer('Har bir savol uchun necha soniya berilsin? (Masalan: 30):')
-    await state.set_state(ASt.time)
+    await state.update_data(pdf_id=m.document.file_id if m.document else '')
+    await m.answer('Har bir savolga necha soniya? (Masalan: 30):')
+    await state.set_state(TopicState.time_limit)
 
-@admin_router.message(ASt.time)
+@admin_router.message(TopicState.time_limit)
 async def add_t7(m: Message, state: FSMContext):
-    if not m.text.isdigit(): return await m.answer('Faqat raqam yozing:')
+    if not m.text.isdigit(): return
     d = await state.get_data()
-    cur.execute('INSERT INTO topics (subject,grade,title,theory_text,pdf_file_id,time_per_question) VALUES (?,?,?,?,?,?)', (d['sub'], d['gr'], d['title'], d['theory'], d['pdf'], int(m.text)))
+    cursor.execute('INSERT INTO topics (subject,grade,title,theory,pdf_id,time_limit) VALUES (?,?,?,?,?,?)', (d['subject'],d['grade'],d['title'],d['theory'],d['pdf_id'],int(m.text)))
     conn.commit()
     await state.clear()
-    await m.answer('✅ Mavzu saqlandi!', reply_markup=admin_kb())
-@admin_router.message(F.text == '❓ Test qo\'shish')
+    await m.answer(f'Mavzu saqlandi: {d["title"]}', reply_markup=admin_kb())
+
+@admin_router.message(F.text == "❓ Test qo'shish")
 async def add_q1(m: Message, state: FSMContext):
-    if m.from_user.id != ADMIN_ID: return
-    cur.execute('SELECT id, subject, grade, title FROM topics ORDER BY id DESC LIMIT 15')
-    ts = cur.fetchall()
-    if not ts: return await m.answer('Avval mavzu qo\'shing!')
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'{t[2]}-sinf | {t[1]} | {t[3][:20]}', callback_data=f'qt_{t[0]}')] for t in ts])
-    await m.answer('Mavzuni tanlang:', reply_markup=kb)
-    await state.set_state(ASt.q_top)
+    cursor.execute('SELECT id,subject,grade,title FROM topics ORDER BY id DESC LIMIT 30')
+    ts = cursor.fetchall()
+    if not ts: return await m.answer('Avval mavzu qoshing!')
+    btns = [[InlineKeyboardButton(text=f'{t[1]} | {t[2]} | {t[3][:25]}', callback_data=f'qt_{t[0]}')] for t in ts]
+    await m.answer('Mavzuni tanlang:', reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
 
-@admin_router.callback_query(ASt.q_top, F.data.startswith('qt_'))
+@admin_router.callback_query(F.data.startswith('qt_'))
 async def add_q2(c: CallbackQuery, state: FSMContext):
-    await state.update_data(tid=int(c.data.split('_')[1]))
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='4 variantli (A,B,C,D)', callback_data='qy_4'), InlineKeyboardButton(text='Ha / Yo\'q', callback_data='qy_yn')]])
-    await c.message.edit_text('Savol turini tanlang:', reply_markup=kb)
-    await state.set_state(ASt.q_type)
+    await state.update_data(topic_id=int(c.data.split('_')[1]))
+    await c.message.answer('Savol matnini yozing:')
+    await state.set_state(QuestionState.question)
 
-@admin_router.callback_query(ASt.q_type, F.data.startswith('qy_'))
-async def add_q3(c: CallbackQuery, state: FSMContext):
-    await state.update_data(qt=c.data.split('_')[1])
-    await c.message.edit_text('Savol matnini yozing:')
-    await state.set_state(ASt.q_txt)
+@admin_router.message(QuestionState.question)
+async def add_q3(m: Message, state: FSMContext):
+    await state.update_data(question=m.text)
+    await m.answer('A variantini yozing:')
+    await state.set_state(QuestionState.opt_a)
 
-@admin_router.message(ASt.q_txt)
+@admin_router.message(QuestionState.opt_a)
 async def add_q4(m: Message, state: FSMContext):
-    await state.update_data(txt=m.text)
-    d = await state.get_data()
-    if d['qt'] == 'yn':
-        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Ha', callback_data='qa_Ha'), InlineKeyboardButton(text='Yo\'q', callback_data='qa_Yo\'q')]])
-        await m.answer('To\'g\'ri javobni tanlang:', reply_markup=kb)
-        await state.set_state(ASt.q_ans)
-    else:
-        await m.answer('4 ta variantni 4 qatorda yozing:\nA variant\nB variant\nC variant\nD variant')
-        await state.set_state(ASt.q_opt)
+    await state.update_data(opt_a=m.text)
+    await m.answer('B variantini yozing:')
+    await state.set_state(QuestionState.opt_b)
 
-@admin_router.message(ASt.q_opt)
+@admin_router.message(QuestionState.opt_b)
 async def add_q5(m: Message, state: FSMContext):
-    ls = [x.strip() for x in m.text.split('\n') if x.strip()]
-    if len(ls) != 4: return await m.answer('4 ta qatorda yozing!')
-    await state.update_data(opts=ls)
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=x, callback_data=f'qa_{x}') for x in ['A','B','C','D']]])
-    await m.answer('To\'g\'ri javob harfini tanlang:', reply_markup=kb)
-    await state.set_state(ASt.q_ans)
+    await state.update_data(opt_b=m.text)
+    await m.answer('C variantini yozing:')
+    await state.set_state(QuestionState.opt_c)
 
-@admin_router.callback_query(ASt.q_ans, F.data.startswith('qa_'))
-async def add_q6(c: CallbackQuery, state: FSMContext):
-    ans = c.data.split('_')[1]
+@admin_router.message(QuestionState.opt_c)
+async def add_q6(m: Message, state: FSMContext):
+    await state.update_data(opt_c=m.text)
+    await m.answer('D variantini yozing:')
+    await state.set_state(QuestionState.opt_d)
+
+@admin_router.message(QuestionState.opt_d)
+async def add_q7(m: Message, state: FSMContext):
+    await state.update_data(opt_d=m.text)
+    await m.answer('Togri javob harfini yozing (A, B, C yoki D):')
+    await state.set_state(QuestionState.correct)
+
+@admin_router.message(QuestionState.correct)
+async def add_q8(m: Message, state: FSMContext):
+    ans = m.text.strip().upper()
+    if ans not in ['A','B','C','D']: return await m.answer('Faqat A, B, C yoki D yozing:')
     d = await state.get_data()
-    o = d.get('opts', ['Ha','Yo\'q','',''])
-    cur.execute('INSERT INTO questions (topic_id,q_type,question_text,opt_a,opt_b,opt_c,opt_d,correct_opt) VALUES (?,?,?,?,?,?,?,?)', (d['tid'], d['qt'], d['txt'], o[0], o[1], o[2], o[3], ans))
+    cursor.execute('INSERT INTO questions (topic_id,q_type,question,opt_a,opt_b,opt_c,opt_d,correct) VALUES (?,"4opt",?,?,?,?,?,?)', (d['topic_id'],d['question'],d['opt_a'],d['opt_b'],d['opt_c'],d['opt_d'],ans))
     conn.commit()
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='➕ Yana savol', callback_data=f'qt_{d["tid"]}')], [InlineKeyboardButton(text='🏠 Menyu', callback_data='ahome')]])
-    await c.message.edit_text('✅ Savol saqlandi!', reply_markup=kb)
-    await state.set_state(ASt.q_top)
-
-@admin_router.callback_query(F.data == 'ahome')
-async def ahome(c: CallbackQuery, state: FSMContext):
     await state.clear()
-    await c.message.delete()
-    await c.message.answer('Admin menyu:', reply_markup=admin_kb())
-@admin_router.message(F.text == '📊 Reyting')
-async def stat_m(m: Message):
-    if m.from_user.id != ADMIN_ID: return
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='🏆 Umumiy TOP-25', callback_data='st_all')], [InlineKeyboardButton(text='📚 Tarbiya', callback_data='st_s_Tarbiya'), InlineKeyboardButton(text='⚖️ Huquq', callback_data='st_s_Huquq')], [InlineKeyboardButton(text=f'{g}-sinf', callback_data=f'st_g_{g}') for g in range(5,9)], [InlineKeyboardButton(text=f'{g}-sinf', callback_data=f'st_g_{g}') for g in range(9,12)]])
-    await m.answer('O\'zlashtirish darajasini tanlang:', reply_markup=kb)
+    await m.answer('Savol saqlandi!', reply_markup=admin_kb())
 
-@admin_router.callback_query(F.data.startswith('st_'))
-async def stat_show(c: CallbackQuery):
-    p = c.data.split('_')
-    q = 'SELECT u.full_name, u.grade, u.school, t.subject, t.title, r.score, r.total_questions, r.percentage FROM results r JOIN users u ON r.tg_id=u.tg_id JOIN topics t ON r.topic_id=t.id '
-    if p[1] == 'all': cur.execute(q + 'ORDER BY r.percentage DESC LIMIT 25'); ttl = '🏆 UMUMIY REYTING'
-    elif p[1] == 's': cur.execute(q + 'WHERE t.subject=? ORDER BY r.percentage DESC LIMIT 25', (p[2],)); ttl = f'📚 {p[2].upper()} REYTINGI'
-    else: cur.execute(q + 'WHERE u.grade=? ORDER BY r.percentage DESC LIMIT 25', (int(p[2]),)); ttl = f'🎓 {p[2]}-SINF REYTINGI'
-    rs = cur.fetchall()
-    if not rs: return await c.answer('Hozircha natijalar yo\'q!', show_alert=True)
-    txt = f'{ttl}:\n\n' + '\n'.join([f'{i}. {r[0]} ({r[1]}-sinf, {r[2]}) | {r[3]} ({r[4]}): {r[5]}/{r[6]} ({r[7]}%)' for i,r in enumerate(rs,1)])
-    await c.message.edit_text(txt[:4000])
-
-@admin_router.message(F.text == '📥 Excel yuklash')
-async def export_xl(m: Message):
-    if m.from_user.id != ADMIN_ID: return
-    cur.execute('SELECT u.full_name, u.grade, u.school, t.subject, t.title, r.score, r.total_questions, r.percentage, r.date_taken FROM results r JOIN users u ON r.tg_id=u.tg_id JOIN topics t ON r.topic_id=t.id ORDER BY u.grade, r.percentage DESC')
-    rs = cur.fetchall()
-    if not rs: return await m.answer('Excel uchun hali natijalar yo\'q!')
+@admin_router.message(F.text == '📦 Ommaviy yuklash')
+async def bulk1(m: Message, state: FSMContext):
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = 'Natijalar'
-    ws.append(['№', 'O\'quvchi F.I.Sh', 'Sinf', 'Maktab', 'Fan', 'Mavzu', 'To\'g\'ri javob', 'Jami savol', 'Foiz (%)', 'Sana'])
-    for i, r in enumerate(rs, 1): ws.append([i, r[0], f'{r[1]}-sinf', r[2], r[3], r[4], r[5], r[6], r[7], r[8]])
-    fn = f'Natijalar_{datetime.now().strftime("%Y%m%d_%H%M")}.xlsx'
+    ws.append(['Fan','Sinf','Mavzu_nomi','Nazariya','Savol','A','B','C','D','Togri_javob','Soniya'])
+    ws.append(['Tarbiya','7-sinf','1-mavzu: Inson - ezgulik ijodkori','Inson yaratuvchanlik qudratiga ega.','7-sinf Tarbiya darsligining bosh sarlavhasi nima?','Baxt va muvaffaqiyat sirlari','Oliy maqsad','Kelajak sari','Odob xazinasi','A',30])
+    fn = 'Shablon_34_mavzu.xlsx'
     wb.save(fn)
-    await m.answer_document(FSInputFile(fn), caption='📊 Barcha o\'quvchilarning o\'zlashtirish jadvali (Excel)')
+    await m.answer_document(FSInputFile(fn), caption='Tayyor Excel shablon! Ichiga 34 ta mavzu va testlarni joylab menga qayta yuboring.')
+    os.remove(fn)
+    await state.set_state(BulkUploadState.waiting_file)
 
-@admin_router.message(F.text == '📢 Xabar yuborish')
+@admin_router.message(BulkUploadState.waiting_file, F.document)
+async def bulk2(m: Message, state: FSMContext):
+    if not m.document.file_name.endswith('.xlsx'): return await m.answer('Faqat .xlsx fayl yuboring!')
+    f = await bot.get_file(m.document.file_id)
+    tp = f'up_{m.message_id}.xlsx'
+    await bot.download_file(f.file_path, tp)
+    wb = openpyxl.load_workbook(tp)
+    ws = wb.active
+    ta, qa = 0, 0
+    for r in ws.iter_rows(min_row=2, values_only=True):
+        if not r or not r[0] or not r[2]: continue
+        subj, grade, title = str(r[0]).strip(), str(r[1] or '7-sinf').strip(), str(r[2]).strip()
+        theory = str(r[3] or '').strip()
+        qt = str(r[4] or '').strip() if len(r)>4 and r[4] else ''
+        oa = str(r[5] or '').strip() if len(r)>5 and r[5] else ''
+        ob = str(r[6] or '').strip() if len(r)>6 and r[6] else ''
+        oc = str(r[7] or '').strip() if len(r)>7 and r[7] else ''
+        od = str(r[8] or '').strip() if len(r)>8 and r[8] else ''
+        cor = str(r[9] or 'A').strip().upper() if len(r)>9 and r[9] else 'A'
+        tl = int(r[10]) if len(r)>10 and r[10] and str(r[10]).isdigit() else 30
+        cursor.execute('SELECT id FROM topics WHERE subject=? AND grade=? AND title=?', (subj,grade,title))
+        ex = cursor.fetchone()
+        if ex: tid = ex[0]
+        else:
+            cursor.execute('INSERT INTO topics (subject,grade,title,theory,pdf_id,time_limit) VALUES (?,?,?,?,",?)', (subj,grade,title,theory,tl))
+            tid = cursor.lastrowid
+            ta += 1
+        if qt and oa:
+            cursor.execute('INSERT INTO questions (topic_id,q_type,question,opt_a,opt_b,opt_c,opt_d,correct) VALUES (?,4opt,?,?,?,?,?,?)', (tid,qt,oa,ob,oc,od,cor))
+            qa += 1
+    conn.commit()
+    os.remove(tp)
+    await state.clear()
+    await m.answer(f'Yuklash yakunlandi! Yangi mavzular: {ta} ta, Savollar: {qa} ta', reply_markup=admin_kb())
+
+@admin_router.message(F.text == "📢 E'lon yuborish")
 async def bc1(m: Message, state: FSMContext):
-    if m.from_user.id != ADMIN_ID: return
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='👥 Barcha o\'quvchilarga', callback_data='bc_all')], [InlineKeyboardButton(text=f'{g}-sinf', callback_data=f'bc_{g}') for g in range(5,9)], [InlineKeyboardButton(text=f'{g}-sinf', callback_data=f'bc_{g}') for g in range(9,12)]])
-    await m.answer('Kimga xabar yubormoqchisiz?', reply_markup=kb)
-    await state.set_state(ASt.bc_t)
+    kb = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Barcha o'quvchilarga")],[KeyboardButton(text='5-sinf'),KeyboardButton(text='6-sinf'),KeyboardButton(text='7-sinf')],[KeyboardButton(text='8-sinf'),KeyboardButton(text='9-sinf'),KeyboardButton(text='10-sinf')],[KeyboardButton(text='11-sinf'),KeyboardButton(text='🔙 Bekor qilish')]], resize_keyboard=True)
+    await m.answer('Kimga elon yuborasiz?', reply_markup=kb)
+    await state.set_state(BroadcastState.target)
 
-@admin_router.callback_query(ASt.bc_t, F.data.startswith('bc_'))
-async def bc2(c: CallbackQuery, state: FSMContext):
-    await state.update_data(t=c.data.split('_')[1])
-    await c.message.edit_text('Yuboriladigan xabar matnini (yoki rasm/fayl) yuboring:')
-    await state.set_state(ASt.bc_m)
+@admin_router.message(BroadcastState.target)
+async def bc2(m: Message, state: FSMContext):
+    await state.update_data(target=m.text)
+    await m.answer('Elon matnini yozing:')
+    await state.set_state(BroadcastState.text)
 
-@admin_router.message(ASt.bc_m)
+@admin_router.message(BroadcastState.text)
 async def bc3(m: Message, state: FSMContext):
-    d = await state.get_data()
-    if d['t'] == 'all': cur.execute('SELECT tg_id FROM users WHERE status="approved"')
-    else: cur.execute('SELECT tg_id FROM users WHERE status="approved" AND grade=?', (int(d['t']),))
-    cnt = 0
-    for (u,) in cur.fetchall():
-        try: await m.copy_to(u, protect_content=True); cnt += 1
+    t = (await state.get_data())['target']
+    if t == "Barcha o'quvchilarga": cursor.execute('SELECT user_id FROM users WHERE status="approved"')
+    else: cursor.execute('SELECT user_id FROM users WHERE status="approved" AND grade=?', (t,))
+    s = 0
+    for u in cursor.fetchall():
+        try:
+            await bot.send_message(u[0], f'USTOZ ELONI ({t}):\n\n{m.text}')
+            s += 1
         except: pass
     await state.clear()
-    await m.answer(f'✅ Xabar {cnt} ta o\'quvchiga yuborildi!', reply_markup=admin_kb())
+    await m.answer(f'Elon {s} ta oquvchiga yuborildi!', reply_markup=admin_kb())
 
-@admin_router.message(F.text == '🗑 Mavzuni o\'chirish')
-async def del_t1(m: Message):
-    if m.from_user.id != ADMIN_ID: return
-    cur.execute('SELECT id, grade, title FROM topics ORDER BY id DESC LIMIT 15')
-    ts = cur.fetchall()
-    if not ts: return await m.answer('Mavzular yo\'q.')
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'❌ {t[1]}-sinf | {t[2][:20]}', callback_data=f'dt_{t[0]}')] for t in ts])
-    await m.answer('O\'chirish uchun tanlang:', reply_markup=kb)
+@admin_router.message(F.text == '📊 Reyting')
+async def rt1(m: Message):
+    cursor.execute('SELECT u.full_name,u.grade,t.title,r.score,r.total,r.percent FROM results r JOIN users u ON r.user_id=u.user_id JOIN topics t ON r.topic_id=t.id ORDER BY r.id DESC LIMIT 20')
+    rows = cursor.fetchall()
+    if not rows: return await m.answer('Natijalar yoq.')
+    await m.answer('Songgi natijalar:\n\n' + '\n'.join([f'{i}. {r[0]} ({r[1]}) - {r[2][:20]}: {r[3]}/{r[4]} ({r[5]:.0f}%)' for i,r in enumerate(rows,1)]))
 
-@admin_router.callback_query(F.data.startswith('dt_'))
-async def del_t2(c: CallbackQuery):
-    cur.execute('DELETE FROM topics WHERE id=?', (int(c.data.split('_')[1]),))
-    conn.commit()
-    await c.message.edit_text('🗑 O\'chirildi!')
-@dp.message(CommandStart())
-async def start_cmd(m: Message, state: FSMContext):
-    await state.clear()
-    if m.from_user.id == ADMIN_ID: return await m.answer('👋 Assalomu alaykum, Ustoz! Yangilangan panel tayyor.', reply_markup=admin_kb())
-    cur.execute('SELECT full_name, grade, status FROM users WHERE tg_id=?', (m.from_user.id,))
-    u = cur.fetchone()
-    if u:
-        if u[2] == 'approved': return await m.answer(f'👋 Xush kelibsiz, {u[0]} ({u[1]}-sinf)!', reply_markup=user_kb(), protect_content=True)
-        return await m.answer('⏳ Arizangiz ko\'rib chiqilmoqda yoki rad etilgan.', protect_content=True)
-    await m.answer('👋 Assalomu alaykum! Ro\'yxatdan o\'tish uchun Ism-familiyangizni yozing:', protect_content=True)
-    await state.set_state(USt.name)
+@admin_router.message(F.text == '📥 Excel yuklash')
+async def ex1(m: Message):
+    cursor.execute('SELECT u.full_name,u.grade,t.subject,t.title,r.score,r.total,r.percent,r.created_at FROM results r JOIN users u ON r.user_id=u.user_id JOIN topics t ON r.topic_id=t.id ORDER BY r.id DESC')
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(['Oquvchi','Sinf','Fan','Mavzu','Togri','Jami','Foiz','Sana'])
+    for r in cursor.fetchall(): ws.append(list(r))
+    fn = f'Reyting_{datetime.now().strftime("%Y%m%d_%H%M")}.xlsx'
+    wb.save(fn)
+    await m.answer_document(FSInputFile(fn), caption='Reyting (Excel)')
+    os.remove(fn)
 
-@dp.message(USt.name)
-async def r_name(m: Message, state: FSMContext):
-    await state.update_data(name=m.text)
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'{g}-sinf', callback_data=f'rg_{g}') for g in range(5,9)], [InlineKeyboardButton(text=f'{g}-sinf', callback_data=f'rg_{g}') for g in range(9,12)]])
-    await m.answer('Sinfingizni tanlang:', reply_markup=kb, protect_content=True)
-    await state.set_state(USt.gr)
+@admin_router.message(F.text == "🗑 Mavzuni o'chirish")
+async def dl1(m: Message):
+    cursor.execute('SELECT id,subject,grade,title FROM topics ORDER BY id DESC LIMIT 30')
+    ts = cursor.fetchall()
+    if not ts: return await m.answer('Mavzular yoq.')
+    await m.answer('Tanlang:', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'{t[1]} | {t[2]} | {t[3][:22]}', callback_data=f'del_{t[0]}')] for t in ts]))
 
-@dp.callback_query(USt.gr, F.data.startswith('rg_'))
-async def r_gr(c: CallbackQuery, state: FSMContext):
-    await state.update_data(gr=int(c.data.split('_')[1]))
-    await c.message.edit_text('Maktabingiz raqami yoki nomini yozing:')
-    await state.set_state(USt.sch)
-
-@dp.message(USt.sch)
-async def r_sch(m: Message, state: FSMContext):
-    d = await state.get_data()
-    uid = m.from_user.id
-    cur.execute('INSERT INTO users VALUES (?,?,?,?,"pending",?)', (uid, d['name'], d['gr'], m.text, datetime.now().strftime('%Y-%m-%d')))
-    conn.commit()
-    await state.clear()
-    await m.answer('✅ So\'rovingiz ustozga yuborildi!', protect_content=True)
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ Tasdiqlash', callback_data=f'app_{uid}'), InlineKeyboardButton(text='❌ Rad etish', callback_data=f'rej_{uid}')]])
-    await bot.send_message(ADMIN_ID, f'🆕 Yangi o\'quvchi:\n👤 {d["name"]}\n🎓 {d["gr"]}-sinf\n🏫 {m.text}', reply_markup=kb)
-
-@dp.message(F.text.in_(['📚 Tarbiya', '⚖️ Huquq']))
-async def u_sub(m: Message):
-    cur.execute('SELECT status FROM users WHERE tg_id=?', (m.from_user.id,))
-    u = cur.fetchone()
-    if not u or u[0] != 'approved': return
-    sub = 'Tarbiya' if 'Tarbiya' in m.text else 'Huquq'
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'{g}-sinf', callback_data=f'ug_{sub}_{g}') for g in range(5,9)], [InlineKeyboardButton(text=f'{g}-sinf', callback_data=f'ug_{sub}_{g}') for g in range(9,12)]])
-    await m.answer(f'{sub} fani. Sinfni tanlang:', reply_markup=kb, protect_content=True)
-
-@dp.callback_query(F.data.startswith('ug_'))
-async def u_gr(c: CallbackQuery):
-    _, sub, gr = c.data.split('_')
-    cur.execute('SELECT id, title FROM topics WHERE subject=? AND grade=?', (sub, int(gr)))
-    ts = cur.fetchall()
-    if not ts: return await c.answer('Mavzular hali yo\'q!', show_alert=True)
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'📌 {t[1]}', callback_data=f'tp_{t[0]}')] for t in ts])
-    await c.message.edit_text('Mavzuni tanlang:', reply_markup=kb)
-@dp.callback_query(F.data.startswith('tp_'))
-async def u_tp(c: CallbackQuery):
+@admin_router.callback_query(F.data.startswith('del_'))
+async def dl2(c: CallbackQuery):
     tid = int(c.data.split('_')[1])
-    cur.execute('SELECT * FROM topics WHERE id=?', (tid,))
-    t = cur.fetchone()
-    cur.execute('SELECT * FROM questions WHERE topic_id=?', (tid,))
-    qs = cur.fetchall()
-    btns = []
-    if t[4]: btns.append([InlineKeyboardButton(text='📖 Matnni o\'qish', callback_data=f'rd_{tid}')])
-    if t[5]: btns.append([InlineKeyboardButton(text='📥 PDF yuklash', callback_data=f'pd_{tid}')])
-    if qs: btns.append([InlineKeyboardButton(text=f'📝 Test ({len(qs)} savol)', callback_data=f'st_{tid}')])
-    await c.message.edit_text(f'📚 {t[1]} | {t[2]}-sinf\n📌 {t[3]}\n⏱ Savol vaqti: {t[6]} soniya', reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
+    cursor.execute('DELETE FROM questions WHERE topic_id=?', (tid,))
+    cursor.execute('DELETE FROM topics WHERE id=?', (tid,))
+    conn.commit()
+    await c.message.edit_text('Mavzu ochirildi.')
 
-@dp.callback_query(F.data.startswith('rd_'))
-async def u_rd(c: CallbackQuery):
-    cur.execute('SELECT title, theory_text FROM topics WHERE id=?', (int(c.data.split('_')[1]),))
-    t = cur.fetchone()
-    await c.message.answer(f'📌 {t[0]}\n\n{t[1]}', protect_content=True)
-    await c.answer()
-
-@dp.callback_query(F.data.startswith('pd_'))
-async def u_pd(c: CallbackQuery):
-    cur.execute('SELECT pdf_file_id FROM topics WHERE id=?', (int(c.data.split('_')[1]),))
-    await c.message.answer_document(cur.fetchone()[0], protect_content=True)
-    await c.answer()
+@dp.message(F.text.in_(['📚 Tarbiya','⚖️ Huquq']))
+async def st1(m: Message):
+    subj = 'Tarbiya' if 'Tarbiya' in m.text else 'Huquq'
+    cursor.execute('SELECT grade,status FROM users WHERE user_id=?', (m.from_user.id,))
+    u = cursor.fetchone()
+    if not u or u[1]!='approved': return await m.answer('Tasdiqlanmagansiz.')
+    cursor.execute('SELECT id,title FROM topics WHERE subject=? AND grade=?', (subj,u[0]))
+    ts = cursor.fetchall()
+    if not ts: return await m.answer('Mavzular yoq.')
+    await m.answer('Mavzuni tanlang:', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t[1], callback_data=f'st_{t[0]}')] for t in ts]))
 
 @dp.callback_query(F.data.startswith('st_'))
-async def u_st(c: CallbackQuery, state: FSMContext):
+async def st2(c: CallbackQuery):
     tid = int(c.data.split('_')[1])
-    cur.execute('SELECT time_per_question FROM topics WHERE id=?', (tid,))
-    tm = cur.fetchone()[0]
-    cur.execute('SELECT * FROM questions WHERE topic_id=?', (tid,))
-    qs = cur.fetchall()
-    await c.message.delete()
-    await state.set_state(USt.test)
-    await state.update_data(tid=tid, qs=qs, idx=0, sc=0, tm=tm)
-    await next_q(c.from_user.id, state)
+    cursor.execute('SELECT title,theory,pdf_id,time_limit FROM topics WHERE id=?', (tid,))
+    t = cursor.fetchone()
+    if not t: return
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Testni boshlash', callback_data=f'quiz_{tid}')]])
+    txt = f'{t[0]}\nHar savolga: {t[3]} soniya\n\n{t[1]}'
+    if t[2]: await c.message.answer_document(t[2], caption=txt[:1000], reply_markup=kb)
+    else: await c.message.answer(txt[:4000], reply_markup=kb)
 
-async def next_q(uid: int, state: FSMContext):
-    d = await state.get_data()
-    if not d or 'qs' not in d: return
-    idx, qs, tm = d['idx'], d['qs'], d['tm']
+user_quiz = {}
+
+@dp.callback_query(F.data.startswith('quiz_'))
+async def qz1(c: CallbackQuery):
+    tid = int(c.data.split('_')[1])
+    cursor.execute('SELECT id,question,opt_a,opt_b,opt_c,opt_d,correct FROM questions WHERE topic_id=?', (tid,))
+    qs = cursor.fetchall()
+    if not qs: return await c.message.answer('Test savollari yoq.')
+    user_quiz[c.from_user.id] = {'topic_id':tid,'questions':qs,'idx':0,'score':0,'mistakes':[]}
+    await send_q(c.from_user.id, c.message)
+
+async def send_q(uid, msg):
+    qd = user_quiz.get(uid)
+    if not qd: return
+    idx, qs = qd['idx'], qd['questions']
     if idx >= len(qs):
-        sc, tot = d['sc'], len(qs)
-        pct = round((sc/tot)*100, 1)
-        cur.execute('INSERT INTO results (tg_id,topic_id,score,total_questions,percentage,date_taken) VALUES (?,?,?,?,?,?)', (uid, d['tid'], sc, tot, pct, datetime.now().strftime('%Y-%m-%d %H:%M')))
+        sc, tot, tid = qd['score'], len(qs), qd['topic_id']
+        pct = (sc/tot)*100
+        cursor.execute('INSERT INTO results (user_id,topic_id,score,total,percent,created_at) VALUES (?,?,?,?,?,?)', (uid,tid,sc,tot,pct,datetime.now().strftime('%d.%m.%Y %H:%M')))
         conn.commit()
-        await state.clear()
-        return await bot.send_message(uid, f'🏁 TEST TUGADI!\n✅ Natija: {sc}/{tot} ({pct}%)', reply_markup=user_kb(), protect_content=True)
+        rt = f'TEST YAKUNLANDI!\n\nTogri: {sc}/{tot} ({pct:.0f}%)\n'
+        if qd['mistakes']: rt += '\nXatolar tahlili:\n' + '\n'.join([f'- {x}' for x in qd['mistakes'][:10]])
+        await msg.answer(rt[:4000], reply_markup=student_kb())
+        if pct >= 80:
+            cursor.execute('SELECT full_name,grade FROM users WHERE user_id=?', (uid,))
+            u = cursor.fetchone()
+            cursor.execute('SELECT subject,title FROM topics WHERE id=?', (tid,))
+            t = cursor.fetchone()
+            if u and t:
+                cf = generate_certificate(u[0],u[1],t[0],t[1],sc,tot,pct)
+                await msg.answer_document(FSInputFile(cf), caption='Tabriklaymiz! 80%+ natija uchun PDF Sertifikatingiz!')
+                os.remove(cf)
+        del user_quiz[uid]
+        return
     q = qs[idx]
-    txt = f'❓ Savol {idx+1}/{len(qs)} (⏱ {tm} soniya)\n\n{q[3]}\n\n'
-    if q[2] == 'yn':
-        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Ha', callback_data=f'an_{idx}_Ha'), InlineKeyboardButton(text='Yo\'q', callback_data=f'an_{idx}_Yo\'q')]])
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'A) {q[2]}',callback_data='ans_A')],[InlineKeyboardButton(text=f'B) {q[3]}',callback_data='ans_B')],[InlineKeyboardButton(text=f'C) {q[4]}',callback_data='ans_C')],[InlineKeyboardButton(text=f'D) {q[5]}',callback_data='ans_D')]])
+    await msg.answer(f'{idx+1}/{len(qs)}-savol:\n\n{q[1]}', reply_markup=kb)
+
+@dp.callback_query(F.data.startswith('ans_'))
+async def qz2(c: CallbackQuery):
+    uid = c.from_user.id
+    qd = user_quiz.get(uid)
+    if not qd: return
+    ch = c.data.split('_')[1]
+    q = qd['questions'][qd['idx']]
+    cor = q[6]
+    opts = {'A':q[2],'B':q[3],'C':q[4],'D':q[5]}
+    if ch == cor:
+        qd['score'] += 1
+        await c.message.edit_text(f'{c.message.text}\n\nTogri ({ch})')
     else:
-        txt += f'A) {q[4]}\nB) {q[5]}\nC) {q[6]}\nD) {q[7]}'
-        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=x, callback_data=f'an_{idx}_{x}') for x in ['A','B','C','D']]])
-    msg = await bot.send_message(uid, txt, reply_markup=kb, protect_content=True)
-    asyncio.create_task(q_timer(uid, msg.message_id, idx, tm, state))
+        await c.message.edit_text(f'{c.message.text}\n\nXato! Siz: {ch} | Togri: {cor}')
+        qd['mistakes'].append(f'{q[1][:45]}... -> Togri: {cor}) {opts.get(cor,"")}')
+    qd['idx'] += 1
+    await send_q(uid, c.message)
 
-async def q_timer(uid: int, mid: int, idx: int, sec: int, state: FSMContext):
-    await asyncio.sleep(sec)
-    d = await state.get_data()
-    if d and d.get('idx') == idx:
-        try: await bot.edit_message_text('⏰ Vaqt tugadi!', chat_id=uid, message_id=mid)
-        except: pass
-        await state.update_data(idx=idx+1)
-        await next_q(uid, state)
+@dp.message(F.text == '🏆 Mening natijalarim')
+async def my_r(m: Message):
+    cursor.execute('SELECT t.title,r.score,r.total,r.percent,r.created_at FROM results r JOIN topics t ON r.topic_id=t.id WHERE r.user_id=? ORDER BY r.id DESC LIMIT 10', (m.from_user.id,))
+    rows = cursor.fetchall()
+    if not rows: return await m.answer('Natijalar yoq.')
+    await m.answer('Natijalaringiz:\n\n' + '\n'.join([f'{r[0][:25]}: {r[1]}/{r[2]} ({r[3]:.0f}%) - {r[4]}' for r in rows]))
 
-@dp.callback_query(USt.test, F.data.startswith('an_'))
-async def u_an(c: CallbackQuery, state: FSMContext):
-    d = await state.get_data()
-    _, idx, ans = c.data.split('_')
-    idx = int(idx)
-    if d.get('idx') != idx: return await c.answer('Vaqt tugagan!', show_alert=True)
-    q = d['qs'][idx]
-    sc = d['sc'] + (1 if ans == q[8] else 0)
-    fb = '✅ To\'g\'ri!' if ans == q[8] else f'❌ Noto\'g\'ri! (To\'g\'ri: {q[8]})'
-    await c.message.edit_text(f'{c.message.text}\n\n{fb}')
-    await state.update_data(idx=idx+1, sc=sc)
-    await asyncio.sleep(1)
-    await next_q(c.from_user.id, state)
-
-@dp.message(F.text == '📊 Natijalarim')
-async def u_res(m: Message):
-    cur.execute('SELECT t.subject, t.grade, t.title, r.score, r.total_questions, r.percentage FROM results r JOIN topics t ON r.topic_id=t.id WHERE r.tg_id=? ORDER BY r.id DESC LIMIT 10', (m.from_user.id,))
-    rs = cur.fetchall()
-    if not rs: return await m.answer('Hali test ishlamagansiz.', protect_content=True)
-    txt = '📊 NATIJALARINGIZ:\n\n' + '\n'.join([f'📌 {r[0]} ({r[1]}-sinf) - {r[2]}: {r[3]}/{r[4]} ({r[5]}%)' for r in rs])
-    await m.answer(txt, protect_content=True)
-
-from aiohttp import web
-import os
-async def handle(request): return web.Response(text="Bot ishlayapti!")
+async def handle(req): return web.Response(text='Bot 24/7 ishlayapti!')
 app = web.Application()
-app.router.add_get("/", handle)
+app.router.add_get('/', handle)
 
 async def main():
     runner = web.AppRunner(app)
     await runner.setup()
-    await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("PORT", 10000))).start()
+    await web.TCPSite(runner, '0.0.0.0', int(os.environ.get('PORT', 10000))).start()
     dp.include_router(admin_router)
-    print('YANGILANGAN BOT ISHGA TUSHDI!')
     await dp.start_polling(bot)
 
-if __name__ == '__main__':
-    asyncio.run(main())
-
-
+if __name__ == '__main__': asyncio.run(main())
