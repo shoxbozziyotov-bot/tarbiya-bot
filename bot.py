@@ -12,7 +12,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.pdfgen import canvas
 from reportlab.lib import colors
 
-BOT_TOKEN = '9228648490:AAHKFaTkVSaWU2239QR9bvQAAVlExJ9URK4'
+BOT_TOKEN = 'YANGI_TOKEN_SHU_YERGA'
 ADMIN_ID = 5936276531
 
 logging.basicConfig(level=logging.INFO)
@@ -20,6 +20,7 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
 admin_router = Router()
 admin_router.message.filter(F.from_user.id == ADMIN_ID)
+
 conn = sqlite3.connect('tarbiya_bot.db')
 cursor = conn.cursor()
 cursor.execute('CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, full_name TEXT, grade TEXT, status TEXT DEFAULT "pending")')
@@ -48,9 +49,6 @@ class QuestionState(StatesGroup):
     opt_c = State()
     opt_d = State()
     correct = State()
-
-class BulkUploadState(StatesGroup):
-    waiting_file = State()
 
 class BroadcastState(StatesGroup):
     target = State()
@@ -187,107 +185,6 @@ async def add_t7(m: Message, state: FSMContext):
     conn.commit()
     await state.clear()
     await m.answer(f'Mavzu saqlandi: {d["title"]}', reply_markup=admin_kb())
-
-@admin_router.message(F.text == "❓ Test qo'shish")
-async def add_q1(m: Message, state: FSMContext):
-    cursor.execute('SELECT id,subject,grade,title FROM topics ORDER BY id DESC LIMIT 30')
-    ts = cursor.fetchall()
-    if not ts: return await m.answer('Avval mavzu qoshing!')
-    btns = [[InlineKeyboardButton(text=f'{t[1]} | {t[2]} | {t[3][:25]}', callback_data=f'qt_{t[0]}')] for t in ts]
-    await m.answer('Mavzuni tanlang:', reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
-
-@admin_router.callback_query(F.data.startswith('qt_'))
-async def add_q2(c: CallbackQuery, state: FSMContext):
-    await state.update_data(topic_id=int(c.data.split('_')[1]))
-    await c.message.answer('Savol matnini yozing:')
-    await state.set_state(QuestionState.question)
-
-@admin_router.message(QuestionState.question)
-async def add_q3(m: Message, state: FSMContext):
-    await state.update_data(question=m.text)
-    await m.answer('A variantini yozing:')
-    await state.set_state(QuestionState.opt_a)
-
-@admin_router.message(QuestionState.opt_a)
-async def add_q4(m: Message, state: FSMContext):
-    await state.update_data(opt_a=m.text)
-    await m.answer('B variantini yozing:')
-    await state.set_state(QuestionState.opt_b)
-
-@admin_router.message(QuestionState.opt_b)
-async def add_q5(m: Message, state: FSMContext):
-    await state.update_data(opt_b=m.text)
-    await m.answer('C variantini yozing:')
-    await state.set_state(QuestionState.opt_c)
-
-@admin_router.message(QuestionState.opt_c)
-async def add_q6(m: Message, state: FSMContext):
-    await state.update_data(opt_c=m.text)
-    await m.answer('D variantini yozing:')
-    await state.set_state(QuestionState.opt_d)
-
-@admin_router.message(QuestionState.opt_d)
-async def add_q7(m: Message, state: FSMContext):
-    await state.update_data(opt_d=m.text)
-    await m.answer('Togri javob harfini yozing (A, B, C yoki D):')
-    await state.set_state(QuestionState.correct)
-
-@admin_router.message(QuestionState.correct)
-async def add_q8(m: Message, state: FSMContext):
-    ans = m.text.strip().upper()
-    if ans not in ['A','B','C','D']: return await m.answer('Faqat A, B, C yoki D yozing:')
-    d = await state.get_data()
-    cursor.execute('INSERT INTO questions (topic_id,q_type,question,opt_a,opt_b,opt_c,opt_d,correct) VALUES (?,"4opt",?,?,?,?,?,?)', (d['topic_id'],d['question'],d['opt_a'],d['opt_b'],d['opt_c'],d['opt_d'],ans))
-    conn.commit()
-    await state.clear()
-    await m.answer('Savol saqlandi!', reply_markup=admin_kb())
-
-@admin_router.message(F.text == '📦 Ommaviy yuklash')
-async def bulk1(m: Message, state: FSMContext):
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.append(['Fan','Sinf','Mavzu_nomi','Nazariya','Savol','A','B','C','D','Togri_javob','Soniya'])
-    ws.append(['Tarbiya','7-sinf','1-mavzu: Inson - ezgulik ijodkori','Inson yaratuvchanlik qudratiga ega.','7-sinf Tarbiya darsligining bosh sarlavhasi nima?','Baxt va muvaffaqiyat sirlari','Oliy maqsad','Kelajak sari','Odob xazinasi','A',30])
-    fn = 'Shablon_34_mavzu.xlsx'
-    wb.save(fn)
-    await m.answer_document(FSInputFile(fn), caption='Tayyor Excel shablon! Ichiga 34 ta mavzu va testlarni joylab menga qayta yuboring.')
-    os.remove(fn)
-    await state.set_state(BulkUploadState.waiting_file)
-
-@admin_router.message(F.document)
-async def bulk2(m: Message, state: FSMContext):
-    if not m.document.file_name.endswith('.xlsx'): return await m.answer('Faqat .xlsx fayl yuboring!')
-    f = await bot.get_file(m.document.file_id)
-    tp = f'up_{m.message_id}.xlsx'
-    await bot.download_file(f.file_path, tp)
-    wb = openpyxl.load_workbook(tp)
-    ws = wb.active
-    ta, qa = 0, 0
-    for r in ws.iter_rows(min_row=2, values_only=True):
-        if not r or not r[0] or not r[2]: continue
-        subj, grade, title = str(r[0]).strip(), str(r[1] or '7-sinf').strip(), str(r[2]).strip()
-        theory = str(r[3] or '').strip()
-        qt = str(r[4] or '').strip() if len(r)>4 and r[4] else ''
-        oa = str(r[5] or '').strip() if len(r)>5 and r[5] else ''
-        ob = str(r[6] or '').strip() if len(r)>6 and r[6] else ''
-        oc = str(r[7] or '').strip() if len(r)>7 and r[7] else ''
-        od = str(r[8] or '').strip() if len(r)>8 and r[8] else ''
-        cor = str(r[9] or 'A').strip().upper() if len(r)>9 and r[9] else 'A'
-        tl = int(r[10]) if len(r)>10 and r[10] and str(r[10]).isdigit() else 30
-        cursor.execute('SELECT id FROM topics WHERE subject=? AND grade=? AND title=?', (subj,grade,title))
-        ex = cursor.fetchone()
-        if ex: tid = ex[0]
-        else:
-            cursor.execute('INSERT INTO topics (subject,grade,title,theory,pdf_id,time_limit) VALUES (?,?,?,?,",?)', (subj,grade,title,theory,tl))
-            tid = cursor.lastrowid
-            ta += 1
-        if qt and oa:
-            cursor.execute('INSERT INTO questions (topic_id,q_type,question,opt_a,opt_b,opt_c,opt_d,correct) VALUES (?,4opt,?,?,?,?,?,?)', (tid,qt,oa,ob,oc,od,cor))
-            qa += 1
-    conn.commit()
-    os.remove(tp)
-    await state.clear()
-    await m.answer(f'Yuklash yakunlandi! Yangi mavzular: {ta} ta, Savollar: {qa} ta', reply_markup=admin_kb())
 
 @admin_router.message(F.text == "📢 E'lon yuborish")
 async def bc1(m: Message, state: FSMContext):
