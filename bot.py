@@ -286,20 +286,65 @@ async def ex1(m: Message):
     await m.answer_document(FSInputFile(fn), caption='Reyting (Excel)')
     os.remove(fn)
 
-@dp.message(F.text == "🗑 Mavzuni o'chirish")
-async def dl1(m: Message):
+del_selected = set()
+
+def build_del_kb():
     cursor.execute('SELECT id,subject,grade,title FROM topics ORDER BY id DESC LIMIT 30')
     ts = cursor.fetchall()
-    if not ts: return await m.answer('Mavzular yoq.')
-    await m.answer('Tanlang:', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'{t[1]} | {t[2]} | {t[3][:22]}', callback_data=f'del_{t[0]}')] for t in ts]))
+    if not ts:
+        return None
+    btns = []
+    for t in ts:
+        mark = '☑️' if t[0] in del_selected else '⬜️'
+        btns.append([InlineKeyboardButton(text=f'{mark} {t[1]} | {t[2]} | {t[3][:20]}', callback_data=f'dtog_{t[0]}')])
+    btns.append([
+        InlineKeyboardButton(text=f'🗑 Tanlanganlarni ochirish ({len(del_selected)})', callback_data='ddel_sel'),
+        InlineKeyboardButton(text='⚠️ Barchasini ochirish', callback_data='ddel_all')
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=btns)
 
-@dp.callback_query(F.data.startswith('del_'))
-async def dl2(c: CallbackQuery):
+@dp.message(F.text.contains("Mavzuni o'chirish"))
+async def dl1(m: Message):
+    if m.from_user.id != ADMIN_ID:
+        return
+    del_selected.clear()
+    kb = build_del_kb()
+    if not kb:
+        return await m.answer('Mavzular yoq.')
+    await m.answer('Ochirmoqchi bolgan mavzularni belgilang (☑️) yoki barchasini tanlang:', reply_markup=kb)
+
+@dp.callback_query(F.data.startswith('dtog_'))
+async def dl_toggle(c: CallbackQuery):
     tid = int(c.data.split('_')[1])
-    cursor.execute('DELETE FROM questions WHERE topic_id=?', (tid,))
-    cursor.execute('DELETE FROM topics WHERE id=?', (tid,))
+    if tid in del_selected:
+        del_selected.remove(tid)
+    else:
+        del_selected.add(tid)
+    kb = build_del_kb()
+    if kb:
+        await c.message.edit_reply_markup(reply_markup=kb)
+    await c.answer()
+
+@dp.callback_query(F.data == 'ddel_sel')
+async def dl_sel_confirm(c: CallbackQuery):
+    if not del_selected:
+        return await c.answer('Avval kamida 1 ta mavzuni belgilang!', show_alert=True)
+    count = len(del_selected)
+    for tid in list(del_selected):
+        cursor.execute('DELETE FROM questions WHERE topic_id=?', (tid,))
+        cursor.execute('DELETE FROM topics WHERE id=?', (tid,))
     conn.commit()
-    await c.message.edit_text('Mavzu ochirildi.')
+    del_selected.clear()
+    await c.message.edit_text(f'✅ Belgilangan {count} ta mavzu va ularning testlari ochirildi.')
+
+@dp.callback_query(F.data == 'ddel_all')
+async def dl_all_confirm(c: CallbackQuery):
+    cursor.execute('DELETE FROM questions')
+    cursor.execute('DELETE FROM topics')
+    conn.commit()
+    del_selected.clear()
+    await c.message.edit_text('⚠️ Barcha mavzular va test savollari toliq ochirildi!')
+
 
 @dp.message(F.text.in_(['📚 Tarbiya','⚖️ Huquq']))
 async def st1(m: Message):
